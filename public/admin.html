@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>لوحة تحكم المشرف والرد الفوري</title>
+    <style>
+        body { font-family: Tahoma, sans-serif; padding: 30px; background: #f0f2f5; margin: 0; }
+        .group-card { background: white; padding: 25px; margin-bottom: 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .btn-lock { background: #d93025; color: white; padding: 10px 20px; border: none; cursor: pointer; border-radius: 6px; font-weight: bold; }
+        .btn-unlock { background: #1a73e8; color: white; padding: 10px 20px; border: none; cursor: pointer; border-radius: 6px; font-weight: bold; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; background: #fff; }
+        th, td { border: 1px solid #ddd; padding: 12px; text-align: right; }
+        th { background: #f8f9fa; color: #333; }
+        .reply-box { margin-top: 20px; background: #efeae2; padding: 15px; border-radius: 8px; border: 1px solid #ccc; }
+        .reply-input-area { display: flex; gap: 10px; margin-top: 10px; }
+        .reply-input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 15px; }
+        .btn-send { background: #075e54; color: white; padding: 10px 25px; border: none; cursor: pointer; border-radius: 6px; font-weight: bold; }
+        .chat-history { height: 150px; overflow-y: scroll; background: white; padding: 10px; border-radius: 6px; border: 1px solid #ddd; font-size: 14px; }
+        .msg-line { margin: 5px 0; border-bottom: 1px dashed #eee; padding-bottom: 5px; }
+    </style>
+</head>
+<body>
+    <h1>لوحة تحكم المجموعات ومراسلة الزبائن</h1>
+    <div id="groupsContainer"></div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let lastDataStr = "";
+
+        async function loadAdminData() {
+            const res = await fetch('/api/admin/groups');
+            const groups = await res.json();
+            
+            // لمنع إعادة بناء الصفحة إذا لم تتغير البيانات (للحفاظ على مؤشر الكتابة)
+            const currentDataStr = JSON.stringify(groups);
+            if (currentDataStr === lastDataStr) return;
+            lastDataStr = currentDataStr;
+
+            const container = document.getElementById('groupsContainer');
+            container.innerHTML = '';
+
+            for (let id in groups) {
+                const group = groups[id];
+                let usersRows = group.users.map(u => `<tr><td><strong>${u.fullName}</strong></td><td>${u.phone}</td></tr>`).join('');
+                let chatHistoryHtml = group.messages.map(m => `<div class="msg-line"><strong>${m.sender}:</strong> ${m.text} <span style="font-size:11px; color:#999;">(${m.time})</span></div>`).join('');
+                
+                container.innerHTML += `
+                    <div class="group-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <h2>📌 ${group.name}</h2>
+                            <button class="${group.locked ? 'btn-unlock' : 'btn-lock'}" onclick="toggleGroup('${id}', ${!group.locked})">
+                                ${group.locked ? '🔓 فتح الدردشة للزبائن' : '🔒 إغلاق الدردشة (المشرف فقط)'}
+                            </button>
+                        </div>
+                        
+                        <h3>👥 قائمة الزبائن المسجلين في هذه المجموعة (${group.users.length}):</h3>
+                        <table>
+                            <tr><th>الاسم الثلاثي</th><th>رقم الهاتف</th></tr>
+                            ${usersRows || '<tr><td colspan="2" style="text-align:center; color:#888;">لا يوجد زبائن مسجلين حالياً</td></tr>'}
+                        </table>
+
+                        <div class="reply-box">
+                            <h3>💬 نافذة المحادثة والرد الفوري:</h3>
+                            <div class="chat-history" id="history-${id}">${chatHistoryHtml || '<p style="color:#888; text-align:center;">لا توجد رسائل بعد</p>'}</div>
+                            <div class="reply-input-area">
+                                <input type="text" class="reply-input" id="input-${id}" placeholder="اكتب ردك كـ مشرف هنا واضغط إرسال لجيع الزبائن...">
+                                <button class="btn-send" onclick="sendAdminReply('${id}')">إرسال للكل</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                
+                // النزول لأسفل الشات تلقائياً
+                setTimeout(() => {
+                    const box = document.getElementById(`history-${id}`);
+                    if(box) box.scrollTop = box.scrollHeight;
+                }, 50);
+            }
+        }
+
+        function sendAdminReply(groupId) {
+            const input = document.getElementById(`input-${groupId}`);
+            const text = input.value;
+            if (!text) return;
+            
+            socket.emit('sendMessage', { groupId, sender: 'المشرف', text });
+            input.value = '';
+            setTimeout(loadAdminData, 100);
+        }
+
+        function toggleGroup(groupId, lockStatus) {
+            socket.emit('toggleLock', { groupId, locked: lockStatus });
+            setTimeout(loadAdminData, 100);
+        }
+
+        // الاستماع للرسائل الجديدة لتحديث الشات فوراً دون انتظار التحديث الدوري
+        socket.on('newMessage', () => { loadAdminData(); });
+
+        loadAdminData();
+        setInterval(loadAdminData, 3000); // تحديث دوري كل 3 ثوانٍ لمراقبة الزبائن الجدد
+    </script>
+</body>
+</html>

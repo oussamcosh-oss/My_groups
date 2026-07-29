@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مجموعات التواصل الفوري</title>
+    <style>
+        body { 
+            font-family: Tahoma, sans-serif; 
+            background: #e5ddd5; 
+            margin: 0; 
+            padding: 20px; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+        .card { 
+            background: white; 
+            width: 100%;
+            max-width: 500px; 
+            padding: 30px; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1); 
+            box-sizing: border-box;
+        }
+        h2, h3 {
+            margin-top: 0;
+            color: #075e54;
+            text-align: center;
+        }
+        input, select, button { 
+            width: 100%; 
+            padding: 12px; 
+            margin: 12px 0; 
+            border: 1px solid #ccc; 
+            border-radius: 6px; 
+            box-sizing: border-box; 
+            font-size: 16px;
+        }
+        input:focus, select:focus {
+            border-color: #075e54;
+            outline: none;
+        }
+        button { 
+            background: #075e54; 
+            color: white; 
+            border: none; 
+            cursor: pointer; 
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #128c7e;
+        }
+        #chatBox { 
+            display: none; 
+            background: #efeae2; 
+            height: 400px; 
+            border: 1px solid #ccc; 
+            overflow-y: scroll; 
+            padding: 15px; 
+            border-radius: 5px; 
+        }
+        .msg { margin: 10px 0; padding: 8px 12px; border-radius: 8px; max-width: 70%; width: fit-content; text-align: right; }
+        .msg.admin { background: #d9fdd3; margin-right: auto; }
+        .msg.client { background: white; margin-left: auto; }
+        .msg.other { background: #e1f5fe; margin-left: auto; }
+        #lockMessage { display: none; text-align: center; color: #54656f; background: #ffeecd; padding: 8px; border-radius: 5px; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <!-- استمارة دخول الزبون -->
+    <div id="loginForm" class="card">
+        <h2>الانضمام للمجموعة</h2>
+        <input type="text" id="fullName" placeholder="الاسم الثلاثي بالكامل" required>
+        <input type="tel" id="phone" placeholder="رقم الهاتف" required>
+        <select id="groupId">
+            <option value="group1">قراءة وكتابة</option>
+            <option value="group2">غير متعلم</option>
+            <option value="group3">عازب شهادة</option>
+            <option value="group4">متزوج شهادة</option>
+        </select>
+        <button onclick="joinGroup()">دخول المجموعة</button>
+    </div>
+
+    <!-- نافذة المحادثة (الواتساب) -->
+    <div id="chatArea" class="card" style="display: none;">
+        <h3 id="currentGroupName">اسم المجموعة</h3>
+        <div id="chatBox"></div>
+        <div id="lockMessage">🔒 المشرف فقط يمكنه الإرسال حالياً</div>
+        <div id="inputArea">
+            <input type="text" id="msgText" placeholder="اكتب رسالتك هنا...">
+            <button onclick="sendMsg()">إرسال</button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let currentUser = null;
+        let currentGroupId = null;
+
+        async function joinGroup() {
+            const fullName = document.getElementById('fullName').value;
+            const phone = document.getElementById('phone').value;
+            currentGroupId = document.getElementById('groupId').value;
+
+            if(!fullName || !phone) return alert('الرجاء ملء البيانات بالكامل');
+
+            try {
+                const res = await fetch('/api/join', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fullName, phone, groupId: currentGroupId })
+                });
+                const data = await res.json();
+
+                if(data.success) {
+                    currentUser = data.user;
+                    
+                    document.getElementById('loginForm').style.display = 'none';
+                    document.getElementById('chatArea').style.display = 'block';
+                    document.getElementById('chatBox').style.display = 'block';
+                    document.getElementById('currentGroupName').innerText = data.groupName;
+                    
+                    socket.emit('joinRoom', { groupId: currentGroupId, user: currentUser });
+                    updateLockUI(data.locked);
+                } else {
+                    alert(data.message || 'حدث خطأ أثناء الدخول');
+                }
+            } catch (err) {
+                alert('فشل الاتصال بالسيرفر');
+            }
+        }
+
+        function sendMsg() {
+            const text = document.getElementById('msgText').value;
+            if(!text) return;
+            socket.emit('sendMessage', { groupId: currentGroupId, sender: currentUser.fullName, text });
+            document.getElementById('msgText').value = '';
+        }
+
+        socket.on('previousMessages', (messages) => {
+            const box = document.getElementById('chatBox');
+            box.innerHTML = ''; 
+            if (messages && messages.length > 0) {
+                messages.forEach(msg => {
+                    const type = msg.sender === 'المشرف' ? 'admin' : (msg.sender === currentUser.fullName ? 'client' : 'other');
+                    box.innerHTML += `<div class="msg ${type}"><strong>${msg.sender}:</strong> ${msg.text}</div>`;
+                });
+            }
+            box.scrollTop = box.scrollHeight;
+        });
+
+        socket.on('newMessage', (msg) => {
+            const box = document.getElementById('chatBox');
+            const type = msg.sender === 'المشرف' ? 'admin' : (msg.sender === currentUser.fullName ? 'client' : 'other');
+            box.innerHTML += `<div class="msg ${type}"><strong>${msg.sender}:</strong> ${msg.text}</div>`;
+            box.scrollTop = box.scrollHeight;
+        });
+
+        socket.on('groupLockStatus', ({ locked }) => { updateLockUI(locked); });
+
+        function updateLockUI(isLocked) {
+            document.getElementById('inputArea').style.display = isLocked ? 'none' : 'block';
+            document.getElementById('lockMessage').style.display = isLocked ? 'block' : 'none';
+        }
+    </script>
+</body>
+</html>
